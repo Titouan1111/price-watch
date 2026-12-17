@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Price watch</title>
+<style>
+  body { margin: 0; padding: 40px 20px; background: #f6f7f9; color: #1c2430; font: 15px/1.4 system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 26px; }
+  p { margin: 0 0 20px; color: #5b6675; }
+  .actions { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+  button { padding: 9px 16px; border: 0; border-radius: 6px; background: #1c2430; color: #fff; font: inherit; cursor: pointer; }
+  button:hover { background: #36414f; }
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; margin-bottom: 16px; }
+  .filters label { display: flex; align-items: center; gap: 8px; }
+  select { padding: 7px 10px; border: 1px solid #b9c1cb; border-radius: 6px; background: #fff; color: inherit; font: inherit; }
+  #threshold-value { min-width: 2.6em; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .box { overflow-x: auto; background: #fff; border: 1px solid #dfe3e8; border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 16px; text-align: left; white-space: nowrap; border-top: 1px solid #edf0f3; }
+  th { border-top: 0; font-size: 13px; color: #5b6675; }
+  .number { text-align: right; font-variant-numeric: tabular-nums; }
+  .first td { border-top-color: #b9c1cb; }
+  .alert td { background: #fff1c2; }
+  .out td { background: #fdecec; color: #b3161b; font-weight: 600; }
+  .out.alert td:nth-child(4) { background: #ffe08a; } /* out of stock and alert: red line, yellow price */
+</style>
+</head>
+<body>
+<main>
+  <h1>Price watch</h1>
+  <p>5 products at 4 retailers. Out of stock in red. All data is fictional.</p>
+  <div class="actions">
+    <button id="stock-out">Create a stock-out</button>
+    <span id="message" role="status"></span>
+  </div>
+  <div class="filters">
+    <label>Retailer
+      <select id="retailer"><option value="">All retailers</option></select>
+    </label>
+    <label>Highlight if the competitor is cheaper by more than
+      <input id="threshold" type="range" min="5" max="25" step="1" value="10">
+      <output id="threshold-value" for="threshold">10%</output>
+    </label>
+  </div>
+  <div class="box">
+    <table>
+      <thead>
+        <tr>
+          <th>Product</th>
+          <th>Retailer</th>
+          <th class="number">Our price</th>
+          <th class="number">Competitor's price</th>
+          <th class="number">Stock</th>
+        </tr>
+      </thead>
+      <tbody id="lines"></tbody>
+    </table>
+  </div>
+</main>
+
+<script>
+  // The data lives in server.py. This page asks for it every 3 seconds.
+  const table = document.getElementById("lines");
+  const message = document.getElementById("message");
+  const retailerFilter = document.getElementById("retailer");
+  const threshold = document.getElementById("threshold");
+  let latestData = [];
+  const SERVER_OFF = "No answer from the server. Start server.py, then open http://localhost:8000";
+
+  function show(data) {
+    latestData = data;
+    // Fill the retailer list once, the first time data arrives.
+    if (retailerFilter.length === 1) {
+      for (const name of new Set(data.map(line => line.retailer))) retailerFilter.add(new Option(name));
+    }
+    document.getElementById("threshold-value").textContent = threshold.value + "%";
+
+    table.replaceChildren();
+    let previousProduct = "";
+
+    for (const { product, retailer, ourPrice, competitorPrice, stock } of data) {
+      if (retailerFilter.value && retailer !== retailerFilter.value) continue;
+      const row = table.insertRow();
+      if (product !== previousProduct) row.classList.add("first");
+      if (stock === 0) row.classList.add("out");
+      // How much cheaper the competitor is, as a % of our price.
+      if ((ourPrice - competitorPrice) / ourPrice * 100 > Number(threshold.value)) row.classList.add("alert");
+      previousProduct = product;
+
+      const cells = [product, retailer, "€" + ourPrice, "€" + competitorPrice, stock === 0 ? "Out of stock" : stock];
+      cells.forEach((value, i) => {
+        const cell = row.insertCell();
+        cell.textContent = value;
+        if (i >= 2) cell.className = "number";
+      });
+    }
+  }
+
+  async function refresh() {
+    try {
+      const response = await fetch("/data");
+      show(await response.json());
+      if (message.textContent === SERVER_OFF) message.textContent = "";
+    } catch {
+      message.textContent = SERVER_OFF;
+    }
+  }
+
+  document.getElementById("stock-out").addEventListener("click", async () => {
+    try {
+      const response = await fetch("/stock-out", { method: "POST" });
+      const line = await response.json();
+      message.textContent = line
+        ? "Now out of stock: " + line.product + " at " + line.retailer
+        : "Everything is already out of stock.";
+      refresh();
+    } catch {
+      message.textContent = SERVER_OFF;
+    }
+  });
+
+  retailerFilter.addEventListener("change", () => show(latestData));
+  threshold.addEventListener("input", () => show(latestData));
+
+  refresh();
+  setInterval(refresh, 3000);
+</script>
+</body>
+</html>
